@@ -281,8 +281,8 @@ class MainActivity : AppCompatActivity() {
         box.addView(
             grid(
                 2, listOf(
-                    keyButton("▶ Lecture", accent) { stSend("mediaPlayback", "play") },
-                    keyButton("⏸ Pause") { stSend("mediaPlayback", "pause") }
+                    keyButton("Lecture", accent) { stSend("mediaPlayback", "play") },
+                    keyButton("Pause") { stSend("mediaPlayback", "pause") }
                 )
             )
         )
@@ -324,6 +324,7 @@ class MainActivity : AppCompatActivity() {
             setTextColor(Color.WHITE)
             isAllCaps = false
             background = roundBg(accent, 12)
+            setPadding(dp(16), 0, dp(16), 0)
             setOnClickListener { connectNow() }
         }
         val row = LinearLayout(this).apply {
@@ -352,7 +353,7 @@ class MainActivity : AppCompatActivity() {
         root.addView(
             grid(
                 3, listOf(
-                    keyButton("⏻", danger) { key("KEY_POWER", it) },
+                    keyButton("Marche / Arrêt", danger) { key("KEY_POWER", it) },
                     keyButton("HDMI") { key("KEY_HDMI", it) },
                     keyButton("Source") { key("KEY_SOURCE", it) }
                 )
@@ -429,12 +430,12 @@ class MainActivity : AppCompatActivity() {
         root.addView(
             grid(
                 3, listOf(
-                    keyButton("⏪") { key("KEY_REWIND", it) },
-                    keyButton("⏸") { key("KEY_PAUSE", it) },
-                    keyButton("⏩") { key("KEY_FF", it) },
-                    keyButton("⏺") { key("KEY_REC", it) },
-                    keyButton("▶") { key("KEY_PLAY", it) },
-                    keyButton("⏹") { key("KEY_STOP", it) }
+                    keyButton("Retour rapide") { key("KEY_REWIND", it) },
+                    keyButton("Pause") { key("KEY_PAUSE", it) },
+                    keyButton("Avance rapide") { key("KEY_FF", it) },
+                    keyButton("Enreg.") { key("KEY_REC", it) },
+                    keyButton("Lecture") { key("KEY_PLAY", it) },
+                    keyButton("Stop") { key("KEY_STOP", it) }
                 )
             )
         )
