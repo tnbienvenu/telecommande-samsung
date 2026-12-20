@@ -19,10 +19,8 @@ class AppItem(val name: String, val id: String, val key: String)
 /** Applications favorites de la TV, mémorisées dans les préférences. */
 object AppsStore {
     private val defaults = listOf(
-        AppItem("Netflix", "11101200001", "netflix"),
-        AppItem("Prime Video", "3201910019365", "prime"),
-        AppItem("Disney+", "3201901017640", "disney"),
-        AppItem("YouTube", "111299001912", "youtube")
+        AppItem("YouTube", "111299001912", "youtube"),
+        AppItem("Netflix", "11101200001", "netflix")
     )
 
     fun load(prefs: android.content.SharedPreferences): MutableList<AppItem> {
