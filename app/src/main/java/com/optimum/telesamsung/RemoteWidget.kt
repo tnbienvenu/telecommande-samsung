@@ -33,6 +33,7 @@ class RemoteWidget : AppWidgetProvider() {
         Triple(R.id.w_left, "key", "KEY_LEFT"),
         Triple(R.id.w_ok, "key", "KEY_ENTER"),
         Triple(R.id.w_right, "key", "KEY_RIGHT"),
+        Triple(R.id.w_guide, "key", "KEY_GUIDE"),
         Triple(R.id.w_voldown, "key", "KEY_VOLDOWN"),
         Triple(R.id.w_down, "key", "KEY_DOWN"),
         Triple(R.id.w_chdown, "key", "KEY_CHDOWN"),

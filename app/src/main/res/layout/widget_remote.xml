@@ -200,7 +200,7 @@
             android:layout_weight="1"
             android:layout_margin="3dp"
             android:contentDescription="OK"
-            android:background="@drawable/widget_btn"
+            android:background="@drawable/widget_btn_ok"
             android:gravity="center"
             android:text="OK"
             android:textColor="#FFFFFF"
@@ -217,10 +217,29 @@
             android:padding="13dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_arrow_right" />
-        <FrameLayout
+        <LinearLayout
+            android:id="@+id/w_guide"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_weight="1" />
+            android:layout_weight="1"
+            android:layout_margin="3dp"
+            android:contentDescription="Guide"
+            android:background="@drawable/widget_btn"
+            android:orientation="vertical"
+            android:gravity="center">
+            <ImageView
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:src="@drawable/ic_guide" />
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="Guide"
+                android:textColor="#FFFFFF"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+        </LinearLayout>
     </LinearLayout>
     <LinearLayout
         android:layout_width="match_parent"
@@ -376,7 +395,7 @@
             android:layout_weight="1"
             android:layout_margin="3dp"
             android:contentDescription="Lecture"
-            android:background="@drawable/widget_btn"
+            android:background="@drawable/widget_btn_accent"
             android:padding="13dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_play" />
