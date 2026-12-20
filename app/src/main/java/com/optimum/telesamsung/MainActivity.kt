@@ -1,323 +1,291 @@
 package com.optimum.telesamsung
 
+import android.app.Activity
 import android.content.Context
+import android.content.SharedPreferences
 import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
+import android.graphics.Typeface
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
-import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
-import android.widget.EditText
-import android.widget.GridLayout
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.view.WindowManager
+import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
-import androidx.appcompat.app.AppCompatActivity
 
-class MainActivity : AppCompatActivity() {
+class MainActivity : Activity() {
 
+    lateinit var prefs: SharedPreferences
+    lateinit var secrets: SecureStore
+    val smartThings = SmartThingsClient()
     private lateinit var remote: SamsungRemote
-    private lateinit var ipField: EditText
-    private lateinit var statusText: TextView
-    private val prefs by lazy { getSharedPreferences("tv", Context.MODE_PRIVATE) }
+    private val main = Handler(Looper.getMainLooper())
 
-    private val bg = Color.parseColor("#101418")
-    private val keyColor = Color.parseColor("#232A31")
-    private val accent = Color.parseColor("#1E88E5")
-    private val danger = Color.parseColor("#C62828")
+    // État de la TV
+    private var tvIp: String = ""
+    private var tvStatus = SamsungRemote.Status.DISCONNECTED
+    var tvMessage: String = "Non connecté"
+        private set
+
+    // État de la barre de son
+    var sbConn = SbConn.NOT_CONFIGURED
+        private set
+    var sbMessage = ""
+        private set
+    var sbInfo: SoundbarInfo? = null
+        private set
+
+    private var tab = 0
+    private var screen: Screen? = null
+
+    private lateinit var root: LinearLayout
+    private lateinit var content: FrameLayout
+    private lateinit var subtitle: TextView
+    private lateinit var chipTv: StatusChip
+    private lateinit var chipSb: StatusChip
+    private val navButtons = ArrayList<GlowButton>()
+
+    val hapticOn: Boolean get() = prefs.getBoolean("haptic", true)
+    val autoReconnect: Boolean get() = prefs.getBoolean("auto", true)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        prefs = getSharedPreferences("tv", Context.MODE_PRIVATE)
+        secrets = SecureStore(prefs)
+        Palette.dark = prefs.getBoolean("dark", true)
+        tab = prefs.getInt("tab", 0).coerceIn(0, 3)
+        tvIp = prefs.getString("ip", null).orEmpty()
 
         remote = SamsungRemote(
             onStatus = { status, message ->
                 runOnUiThread {
-                    statusText.text = message
-                    statusText.setTextColor(
-                        when (status) {
-                            SamsungRemote.Status.CONNECTED -> Color.parseColor("#66BB6A")
-                            SamsungRemote.Status.ERROR -> Color.parseColor("#EF5350")
-                            else -> Color.parseColor("#B0BEC5")
-                        }
-                    )
+                    tvStatus = status
+                    tvMessage = message
+                    onStatesChanged()
                 }
             },
-            onToken = { prefs.edit().putString("token_" + currentIp(), it).apply() }
+            onToken = { token -> if (tvIp.isNotEmpty()) secrets.put("token_$tvIp", token) }
         )
+        if (tvIp.isEmpty()) tvMessage = "Aucune TV configurée : ouvre les paramètres"
 
-        setContentView(buildUi())
+        setupWindow()
+        setContentView(buildRoot())
+        root.requestApplyInsets()
+        setTab(tab)
+    }
 
-        prefs.getString("ip", null)?.let {
-            ipField.setText(it)
-            remote.connect(it, prefs.getString("token_$it", null))
-        }
+    override fun onResume() {
+        super.onResume()
+        val force = prefs.getBoolean("force_reconnect", false)
+        if (force) prefs.edit().remove("force_reconnect").apply()
+        val idle = tvStatus == SamsungRemote.Status.DISCONNECTED || tvStatus == SamsungRemote.Status.ERROR
+        if (tvIp.isNotEmpty() && idle && (autoReconnect || force)) connectTv(tvIp)
+        refreshSoundbar()
     }
 
     override fun onDestroy() {
+        main.removeCallbacksAndMessages(null)
         remote.disconnect()
         super.onDestroy()
     }
 
-    private fun currentIp() = ipField.text.toString().trim()
+    // ---------------------------------------------------------------- plein écran
 
-    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
-
-    private fun connectNow() {
-        val ip = currentIp()
-        if (ip.isEmpty()) {
-            statusText.text = "Saisis l'adresse IP de la TV"
-            return
+    @Suppress("DEPRECATION")
+    private fun setupWindow() {
+        window.statusBarColor = Color.TRANSPARENT
+        window.navigationBarColor = Color.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+        if (Build.VERSION.SDK_INT >= 28) {
+            val lp = window.attributes
+            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            window.attributes = lp
         }
-        prefs.edit().putString("ip", ip).apply()
-        remote.connect(ip, prefs.getString("token_$ip", null))
-    }
-
-    private fun key(code: String, v: View) {
-        v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-        if (!remote.sendKey(code)) {
-            statusText.text = "Non connecté : appuie sur Connecter"
-            statusText.setTextColor(Color.parseColor("#EF5350"))
+        val light = !Palette.dark
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false)
+            val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            window.insetsController?.setSystemBarsAppearance(if (light) mask else 0, mask)
+        } else {
+            var flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+            if (light) flags = flags or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            window.decorView.systemUiVisibility = flags
         }
+        window.decorView.setBackgroundColor(Palette.bg)
     }
 
-    private fun launch(appId: String, v: View) {
-        v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-        if (!remote.launchApp(appId)) {
-            statusText.text = "Non connecté : appuie sur Connecter"
-            statusText.setTextColor(Color.parseColor("#EF5350"))
-        }
-    }
+    // ---------------------------------------------------------------- interface
 
-    private fun roundBg(color: Int, radius: Int = 16) = GradientDrawable().apply {
-        setColor(color)
-        cornerRadius = dp(radius).toFloat()
-    }
-
-    private fun keyButton(
-        label: String,
-        color: Int = keyColor,
-        onClick: (View) -> Unit
-    ) = Button(this).apply {
-        text = label
-        setTextColor(Color.WHITE)
-        textSize = 15f
-        isAllCaps = false
-        background = roundBg(color)
-        minHeight = 0
-        minimumHeight = dp(56)
-        setOnClickListener(onClick)
-    }
-
-    private fun grid(columns: Int, items: List<View>): GridLayout {
-        val g = GridLayout(this).apply { columnCount = columns }
-        items.forEach { v ->
-            val lp = GridLayout.LayoutParams(
-                GridLayout.spec(GridLayout.UNDEFINED, 1f),
-                GridLayout.spec(GridLayout.UNDEFINED, 1f)
-            ).apply {
-                width = 0
-                height = ViewGroup.LayoutParams.WRAP_CONTENT
-                setMargins(dp(4), dp(4), dp(4), dp(4))
-            }
-            g.addView(v, lp)
-        }
-        return g
-    }
-
-    private fun space(): View = View(this)
-
-    private fun title(text: String) = TextView(this).apply {
-        this.text = text
-        setTextColor(Color.parseColor("#90A4AE"))
-        textSize = 12f
-        setPadding(dp(4), dp(16), 0, dp(2))
-    }
-
-    private val smartThings = SmartThingsClient()
-    private lateinit var stToken: EditText
-    private lateinit var stDevice: EditText
-    private lateinit var stStatus: TextView
-
-    private fun field(hint: String, saved: String?, secret: Boolean) = EditText(this).apply {
-        this.hint = hint
-        setHintTextColor(Color.parseColor("#78909C"))
-        setTextColor(Color.WHITE)
-        setSingleLine()
-        if (secret) {
-            inputType = android.text.InputType.TYPE_CLASS_TEXT or
-                android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
-        }
-        background = roundBg(keyColor, 12)
-        setPadding(dp(14), dp(12), dp(14), dp(12))
-        setText(saved.orEmpty())
-    }
-
-    private fun stSay(text: String) = runOnUiThread { stStatus.text = text }
-
-    private fun stSend(capability: String, command: String, args: List<Any> = emptyList()) {
-        val token = stToken.text.toString().trim()
-        val device = stDevice.text.toString().trim()
-        if (token.isEmpty() || device.isEmpty()) {
-            stSay("Renseigne le jeton et trouve ta barre de son")
-            return
-        }
-        prefs.edit().putString("st_token", token).putString("st_device", device).apply()
-        smartThings.command(token, device, capability, command, args) { stSay(it) }
-    }
-
-    private fun stCreds(): Pair<String, String>? {
-        val token = stToken.text.toString().trim()
-        val device = stDevice.text.toString().trim()
-        if (token.isEmpty() || device.isEmpty()) {
-            stSay("Renseigne le jeton et trouve ta barre de son")
-            return null
-        }
-        return token to device
-    }
-
-    /** Passe à la source suivante, parmi celles que la barre déclare elle-même. */
-    private fun stNextSource() {
-        val (token, device) = stCreds() ?: return
-        smartThings.status(token, device) { status, error ->
-            if (status == null) {
-                stSay(error ?: "Erreur")
-                return@status
-            }
-            val src = status.optJSONObject("components")?.optJSONObject("main")
-                ?.optJSONObject("mediaInputSource")
-            val list = src?.optJSONObject("supportedInputSources")?.optJSONArray("value")
-            if (list == null || list.length() == 0) {
-                stSay("Cette barre n'expose pas la liste des sources (voir Diagnostic)")
-                return@status
-            }
-            val sources = (0 until list.length()).map { list.getString(it) }
-            val current = src?.optJSONObject("inputSource")?.optString("value")
-            val next = sources[(sources.indexOf(current) + 1) % sources.size]
-            stSay("Source : $next")
-            smartThings.command(token, device, "mediaInputSource", "setInputSource", listOf(next)) {
-                if (it != "OK") stSay(it)
-            }
-        }
-    }
-
-    /** Affiche les fonctions (capacités SmartThings) réellement exposées par la barre. */
-    private fun stDiagnostic() {
-        val (token, device) = stCreds() ?: return
-        stSay("Lecture de l'état…")
-        smartThings.status(token, device) { status, error ->
-            if (status == null) {
-                stSay(error ?: "Erreur")
-                return@status
-            }
-            val main = status.optJSONObject("components")?.optJSONObject("main")
-            val names = main?.keys()?.asSequence()?.toList()?.sorted().orEmpty()
-            stSay("Fonctions exposées : " + names.joinToString(", "))
-        }
-    }
-
-    private fun buildSoundbarPanel(): View {
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(title("BARRE DE SON HW-Q850D (SmartThings)"))
-
-        stToken = field("Jeton SmartThings", prefs.getString("st_token", null), true)
-        stDevice = field("Identifiant de la barre de son", prefs.getString("st_device", null), false)
-        stStatus = TextView(this).apply {
-            setTextColor(Color.parseColor("#B0BEC5"))
-            textSize = 13f
-            setPadding(dp(4), dp(6), 0, dp(4))
-        }
-        val find = Button(this).apply {
-            text = "Trouver ma barre de son"
-            setTextColor(Color.WHITE)
-            isAllCaps = false
-            background = roundBg(accent, 12)
-            setOnClickListener {
-                val token = stToken.text.toString().trim()
-                if (token.isEmpty()) {
-                    stSay("Colle d'abord ton jeton SmartThings")
-                    return@setOnClickListener
+    @Suppress("DEPRECATION")
+    private fun buildRoot(): View {
+        val kit = Kit(this) { hapticOn }
+        val side = Ui.dp(this, 10)
+        root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Palette.bg)
+            setPadding(side, Ui.dp(this@MainActivity, 4), side, Ui.dp(this@MainActivity, 4))
+            setOnApplyWindowInsetsListener { v, ins ->
+                val l: Int
+                val t: Int
+                val r: Int
+                val b: Int
+                if (Build.VERSION.SDK_INT >= 30) {
+                    val i = ins.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                    l = i.left; t = i.top; r = i.right; b = i.bottom
+                } else {
+                    l = ins.systemWindowInsetLeft; t = ins.systemWindowInsetTop
+                    r = ins.systemWindowInsetRight; b = ins.systemWindowInsetBottom
                 }
-                stSay("Recherche en cours…")
-                smartThings.listDevices(token) { devices, error ->
-                    if (devices == null) {
-                        stSay(error ?: "Erreur")
-                        return@listDevices
-                    }
-                    val match = devices.firstOrNull {
-                        it.name.contains("Q850", true) || it.name.contains("soundbar", true) ||
-                            it.name.contains("HW-", true)
-                    }
-                    runOnUiThread {
-                        if (match != null) {
-                            stDevice.setText(match.id)
-                            prefs.edit().putString("st_token", token)
-                                .putString("st_device", match.id).apply()
-                            stStatus.text = "Trouvée : ${match.name}"
-                        } else {
-                            stStatus.text = "Aucune barre de son trouvée parmi ${devices.size} appareils : " +
-                                devices.joinToString { it.name }
-                        }
-                    }
-                }
+                v.setPadding(side + l, Ui.dp(this@MainActivity, 4) + t, side + r, Ui.dp(this@MainActivity, 4) + b)
+                ins
             }
         }
-        box.addView(stToken, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
-        box.addView(find, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(8) })
-        box.addView(stDevice, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
-        box.addView(stStatus)
 
-        // Disposition proche de la télécommande de la barre de son
-        box.addView(
-            grid(
-                3, listOf(
-                    keyButton("Allumer") { stSend("switch", "on") },
-                    keyButton("Éteindre", danger) { stSend("switch", "off") },
-                    keyButton("Source") { stNextSource() }
-                )
-            )
+        // En-tête : marque, sous-titre, accès aux paramètres, état des deux appareils
+        val title = FrameLayout(this)
+        val titles = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+        titles.addView(TextView(this).apply {
+            text = "SAMSUNG"
+            textSize = 21f
+            letterSpacing = 0.2f
+            setTextColor(Palette.text)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            gravity = Gravity.CENTER
+        })
+        subtitle = TextView(this).apply {
+            textSize = 14f
+            setTextColor(Palette.text)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            gravity = Gravity.CENTER
+        }
+        titles.addView(subtitle)
+        title.addView(titles, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val gear = kit.button(
+            icon = R.drawable.ic_settings, shape = GlowButton.Shape.CIRCLE, desc = "Paramètres", fireOnUp = true
+        ) { setTab(3) }
+        title.addView(gear, FrameLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44), Gravity.END or Gravity.CENTER_VERTICAL))
+        root.addView(title, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 52)))
+
+        chipTv = StatusChip(this).apply { setOnClickListener { setTab(0) } }
+        chipSb = StatusChip(this).apply { setOnClickListener { setTab(1) } }
+        val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        chips.addView(chipTv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+        chips.addView(chipSb, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.2f))
+        root.addView(chips, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 40)))
+
+        content = FrameLayout(this)
+        root.addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        // Barre de navigation commune
+        val nav = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = Ui.cardBackground(this@MainActivity, 30)
+            setPadding(Ui.dp(this@MainActivity, 4), Ui.dp(this@MainActivity, 4), Ui.dp(this@MainActivity, 4), Ui.dp(this@MainActivity, 4))
+        }
+        val items = listOf(
+            Triple("Télévision", R.drawable.ic_remote, 0),
+            Triple("Barre de son", R.drawable.ic_soundbar, 1),
+            Triple("Sources", R.drawable.ic_source, 2),
+            Triple("Paramètres", R.drawable.ic_settings, 3)
         )
-        box.addView(
-            grid(
-                2, listOf(
-                    keyButton("Lecture", accent) { stSend("mediaPlayback", "play") },
-                    keyButton("Pause") { stSend("mediaPlayback", "pause") }
-                )
-            )
-        )
-        box.addView(
-            grid(
-                2, listOf(
-                    keyButton("Muet") { stSend("audioMute", "mute") },
-                    keyButton("Son") { stSend("audioMute", "unmute") },
-                    keyButton("Vol +") { stSend("audioVolume", "volumeUp") },
-                    keyButton("Vol −") { stSend("audioVolume", "volumeDown") }
-                )
-            )
-        )
-        box.addView(
-            grid(1, listOf(keyButton("Diagnostic (fonctions disponibles)") { stDiagnostic() }))
-        )
-        return box
+        navButtons.clear()
+        for ((label, icon, index) in items) {
+            val b = kit.button(label, icon, shape = GlowButton.Shape.PILL, vertical = true, textSp = 11f, fireOnUp = true) {
+                setTab(index)
+            }
+            navButtons.add(b)
+            nav.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+        }
+        root.addView(nav, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 64)).apply {
+            topMargin = Ui.dp(this@MainActivity, 4)
+        })
+        return root
     }
 
-    // ---- Groupes de boutons réorganisables (onglet TV) ----
-    private class Group(val title: String, val content: () -> View)
+    fun setTab(index: Int) {
+        tab = index
+        prefs.edit().putInt("tab", index).apply()
+        content.removeAllViews()
+        val s: Screen = when (index) {
+            0 -> TvScreen(this)
+            1 -> SoundbarScreen(this)
+            2 -> SourcesScreen(this)
+            else -> SettingsScreen(this)
+        }
+        screen = s
+        content.addView(s.view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        navButtons.forEachIndexed { i, b -> b.selectedLook = i == index }
+        updateHeader()
+        if (index == 1 || index == 2) refreshSoundbar()
+    }
 
-    private val defaultOrder = listOf("power", "digits", "volume", "nav", "image", "media", "apps")
-    private var editMode = false
-    private lateinit var groupsBox: LinearLayout
-    private lateinit var groups: Map<String, Group>
+    fun refreshScreen() = setTab(tab)
 
-    private fun loadOrder(): MutableList<String> {
+    private fun onStatesChanged() {
+        updateHeader()
+        screen?.onState()
+    }
+
+    private fun updateHeader() {
+        subtitle.text = when (tab) {
+            0 -> "Télécommande Smart TV"
+            1 -> "Barre de son HW-Q850D"
+            2 -> "Sources"
+            else -> "Paramètres"
+        }
+        val (tvText, tvDot) = when {
+            tvIp.isEmpty() -> "TV Samsung (non configurée)" to 0xFF8A99AA.toInt()
+            tvStatus == SamsungRemote.Status.CONNECTED -> "TV Samsung (connectée)" to Palette.ok
+            tvStatus == SamsungRemote.Status.CONNECTING -> "TV Samsung (connexion…)" to Palette.warn
+            tvStatus == SamsungRemote.Status.WAITING_APPROVAL -> "TV Samsung (accepte sur la TV)" to Palette.warn
+            tvStatus == SamsungRemote.Status.ERROR -> "TV Samsung (injoignable)" to Palette.error
+            else -> "TV Samsung (déconnectée)" to 0xFF8A99AA.toInt()
+        }
+        chipTv.text = tvText
+        chipTv.dotColor = tvDot
+        chipTv.active = tab == 0
+
+        val (sbText, sbDot) = when (sbConn) {
+            SbConn.CONNECTED -> "Barre de son (connectée)" to Palette.ok
+            SbConn.CHECKING -> "Barre de son (vérification…)" to Palette.warn
+            SbConn.NOT_CONFIGURED -> "Barre de son (non configurée)" to 0xFF8A99AA.toInt()
+            SbConn.TOKEN_ERROR -> "Barre de son (jeton expiré)" to Palette.error
+            SbConn.ERROR -> "Barre de son (hors ligne)" to Palette.error
+        }
+        chipSb.text = sbText
+        chipSb.dotColor = sbDot
+        chipSb.active = tab == 1
+    }
+
+    fun setDarkMode(dark: Boolean) {
+        if (dark == Palette.dark) return
+        prefs.edit().putBoolean("dark", dark).putBoolean("force_reconnect", true).apply()
+        recreate()
+    }
+
+    // ---------------------------------------------------------------- disposition TV
+
+    private val defaultOrder = listOf("power", "nav", "colors", "access", "extra", "media", "apps")
+
+    fun loadTvOrder(): MutableList<String> {
         val saved = prefs.getString("order", null)?.split(",")
             ?.filter { it in defaultOrder }?.distinct().orEmpty()
         return (saved + defaultOrder.filter { it !in saved }).toMutableList()
     }
 
-    private fun move(id: String, delta: Int) {
-        val order = loadOrder()
+    fun moveTvSection(id: String, delta: Int) {
+        val order = loadTvOrder()
         val i = order.indexOf(id)
         val j = i + delta
         if (i < 0 || j < 0 || j >= order.size) return
@@ -325,279 +293,167 @@ class MainActivity : AppCompatActivity() {
         order[j] = order[i]
         order[i] = other
         prefs.edit().putString("order", order.joinToString(",")).apply()
-        renderGroups()
     }
 
-    private fun smallButton(label: String, enabled: Boolean, onClick: () -> Unit) =
-        Button(this).apply {
-            text = label
-            textSize = 12f
-            isAllCaps = false
-            setTextColor(Color.WHITE)
-            background = roundBg(if (enabled) accent else keyColor, 10)
-            isEnabled = enabled
-            alpha = if (enabled) 1f else 0.4f
-            minHeight = 0
-            minimumHeight = 0
-            setPadding(dp(12), 0, dp(12), 0)
-            setOnClickListener { onClick() }
-        }
+    // ---------------------------------------------------------------- TV
 
-    private fun renderGroups() {
-        groupsBox.removeAllViews()
-        val order = loadOrder()
-        order.forEachIndexed { i, id ->
-            val g = groups[id] ?: return@forEachIndexed
-            val header = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                addView(
-                    title(g.title),
-                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                )
-                if (editMode) {
-                    addView(
-                        smallButton("Monter", i > 0) { move(id, -1) },
-                        LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36))
-                            .apply { marginEnd = dp(6) }
-                    )
-                    addView(
-                        smallButton("Descendre", i < order.size - 1) { move(id, 1) },
-                        LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36))
-                    )
-                }
-            }
-            groupsBox.addView(header)
-            // En mode réorganisation, seuls les titres sont affichés pour déplacer plus facilement
-            if (!editMode) groupsBox.addView(g.content())
+    fun connectTv(ip: String) {
+        tvIp = ip
+        prefs.edit().putString("ip", ip).apply()
+        remote.connect(ip, secrets.get("token_$ip"))
+        updateHeader()
+    }
+
+    private fun notConnected() {
+        val idle = tvStatus == SamsungRemote.Status.DISCONNECTED || tvStatus == SamsungRemote.Status.ERROR
+        if (tvIp.isEmpty()) {
+            Ui.toast(this, "Aucune TV configurée : ouvre les paramètres")
+        } else {
+            Ui.toast(this, "TV non connectée : reconnexion en cours")
+            if (idle) connectTv(tvIp)
         }
     }
 
-    private fun buildUi(): View {
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(bg)
-            setPadding(dp(16), dp(20), dp(16), dp(24))
-        }
+    fun tvKey(code: String) {
+        if (!remote.sendKey(code)) notConnected()
+    }
 
-        // Connexion
-        ipField = EditText(this).apply {
-            hint = "Adresse IP de la TV (ex. 192.168.1.20)"
-            setHintTextColor(Color.parseColor("#78909C"))
-            setTextColor(Color.WHITE)
-            inputType = android.text.InputType.TYPE_CLASS_PHONE
-            setSingleLine()
-            background = roundBg(keyColor, 12)
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-        }
-        val connectBtn = Button(this).apply {
-            text = "Connecter"
-            setTextColor(Color.WHITE)
-            isAllCaps = false
-            background = roundBg(accent, 12)
-            setPadding(dp(16), 0, dp(16), 0)
-            setOnClickListener { connectNow() }
-        }
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            addView(ipField, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            addView(
-                connectBtn,
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)).apply {
-                    marginStart = dp(8)
-                }
-            )
-        }
-        root.addView(row)
+    fun launchApp(appId: String) {
+        if (!remote.launchApp(appId)) notConnected()
+    }
 
-        statusText = TextView(this).apply {
-            text = "Non connecté"
-            setTextColor(Color.parseColor("#B0BEC5"))
-            textSize = 13f
-            setPadding(dp(4), dp(8), 0, dp(4))
-        }
-        root.addView(statusText)
+    // ---------------------------------------------------------------- barre de son
 
-        // Groupes de boutons, calqués sur la télécommande physique AA59-00581A
-        groups = mapOf(
-            "power" to Group("ALIMENTATION ET SOURCES") {
-                grid(
-                    3, listOf(
-                        keyButton("Marche / Arrêt", danger) { key("KEY_POWER", it) },
-                        keyButton("HDMI") { key("KEY_HDMI", it) },
-                        keyButton("Source") { key("KEY_SOURCE", it) }
-                    )
-                )
-            },
-            "digits" to Group("CHIFFRES") {
-                val digits = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9").map { d ->
-                    keyButton(d) { key("KEY_$d", it) }
-                } + listOf(
-                    keyButton("TTX/MIX") { key("KEY_TTX_MIX", it) },
-                    keyButton("0") { key("KEY_0", it) },
-                    keyButton("PRE-CH") { key("KEY_PRECH", it) }
-                )
-                grid(3, digits)
-            },
-            "volume" to Group("VOLUME ET CHAÎNES") {
-                grid(
-                    3, listOf(
-                        keyButton("Vol +") { key("KEY_VOLUP", it) },
-                        keyButton("Muet") { key("KEY_MUTE", it) },
-                        keyButton("Chaîne +") { key("KEY_CHUP", it) },
-                        keyButton("Vol −") { key("KEY_VOLDOWN", it) },
-                        keyButton("Liste") { key("KEY_CH_LIST", it) },
-                        keyButton("Chaîne −") { key("KEY_CHDOWN", it) }
-                    )
-                )
-            },
-            "nav" to Group("MENUS ET NAVIGATION") {
-                LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    addView(
-                        grid(
-                            3, listOf(
-                                keyButton("Menu") { key("KEY_MENU", it) },
-                                keyButton("Smart Hub", accent) { key("KEY_HOME", it) },
-                                keyButton("Guide") { key("KEY_GUIDE", it) },
-                                keyButton("Tools") { key("KEY_TOOLS", it) },
-                                keyButton("▲") { key("KEY_UP", it) },
-                                keyButton("Info") { key("KEY_INFO", it) },
-                                keyButton("◀") { key("KEY_LEFT", it) },
-                                keyButton("OK", accent) { key("KEY_ENTER", it) },
-                                keyButton("▶") { key("KEY_RIGHT", it) },
-                                keyButton("Retour") { key("KEY_RETURN", it) },
-                                keyButton("▼") { key("KEY_DOWN", it) },
-                                keyButton("Exit") { key("KEY_EXIT", it) }
-                            )
-                        )
-                    )
-                    addView(
-                        grid(
-                            4, listOf(
-                                keyButton("A", Color.parseColor("#D32F2F")) { key("KEY_RED", it) },
-                                keyButton("B", Color.parseColor("#388E3C")) { key("KEY_GREEN", it) },
-                                keyButton("C", Color.parseColor("#F9A825")) { key("KEY_YELLOW", it) },
-                                keyButton("D", Color.parseColor("#1976D2")) { key("KEY_CYAN", it) }
-                            )
-                        )
+    private fun creds(): Pair<String, String>? {
+        val token = secrets.get("st_token") ?: return null
+        val device = secrets.get("st_device") ?: return null
+        return token to device
+    }
+
+    private fun markTokenError(message: String) {
+        sbConn = SbConn.TOKEN_ERROR
+        sbMessage = message
+        onStatesChanged()
+    }
+
+    fun refreshSoundbar(done: ((String) -> Unit)? = null) {
+        val c = creds()
+        if (c == null) {
+            sbConn = SbConn.NOT_CONFIGURED
+            sbInfo = null
+            sbMessage = "Non configurée"
+            onStatesChanged()
+            done?.invoke("Renseigne le jeton et l'identifiant de la barre de son")
+            return
+        }
+        if (sbConn != SbConn.CONNECTED) {
+            sbConn = SbConn.CHECKING
+            updateHeader()
+        }
+        smartThings.status(c.first, c.second) { json, err ->
+            runOnUiThread {
+                if (json == null) {
+                    sbInfo = null
+                    sbMessage = err ?: "Erreur"
+                    sbConn = if (sbMessage.startsWith("Jeton")) SbConn.TOKEN_ERROR else SbConn.ERROR
+                    done?.invoke(sbMessage)
+                } else {
+                    val info = SoundbarInfo.parse(json)
+                    sbInfo = info
+                    sbConn = SbConn.CONNECTED
+                    sbMessage = "Connectée"
+                    done?.invoke(
+                        "Connexion réussie · alimentation : ${info.power ?: "inconnue"} · volume : ${info.volume ?: "inconnu"}"
                     )
                 }
-            },
-            "image" to Group("IMAGE ET ACCESSIBILITÉ") {
-                grid(
-                    3, listOf(
-                        keyButton("P.SIZE") { key("KEY_PICTURE_SIZE", it) },
-                        keyButton("Sous-titres") { key("KEY_SUB_TITLE", it) },
-                        keyButton("AD") { key("KEY_AD", it) }
-                    )
-                )
-            },
-            "media" to Group("LECTURE") {
-                grid(
-                    3, listOf(
-                        keyButton("Retour rapide") { key("KEY_REWIND", it) },
-                        keyButton("Pause") { key("KEY_PAUSE", it) },
-                        keyButton("Avance rapide") { key("KEY_FF", it) },
-                        keyButton("Enreg.") { key("KEY_REC", it) },
-                        keyButton("Lecture") { key("KEY_PLAY", it) },
-                        keyButton("Stop") { key("KEY_STOP", it) }
-                    )
-                )
-            },
-            "apps" to Group("APPLICATIONS") {
-                grid(
-                    2, listOf(
-                        keyButton("YouTube") { launch("111299001912", it) },
-                        keyButton("Netflix") { launch("11101200001", it) },
-                        keyButton("Prime Video") { launch("3201910019365", it) },
-                        keyButton("Disney+") { launch("3201901017640", it) }
-                    )
-                )
+                onStatesChanged()
             }
-        )
-
-        // Barre d'outils de réorganisation
-        val toolbar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.END
-            setPadding(0, dp(4), 0, 0)
         }
-        groupsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        fun renderToolbar() {
-            toolbar.removeAllViews()
-            if (editMode) {
-                toolbar.addView(
-                    smallButton("Réinitialiser", true) {
-                        prefs.edit().remove("order").apply()
-                        renderGroups()
-                    },
-                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36))
-                        .apply { marginEnd = dp(6) }
-                )
+    }
+
+    fun stCommand(capability: String, command: String, args: List<Any> = emptyList()) {
+        val c = creds()
+        if (c == null) {
+            Ui.toast(this, "Barre de son non configurée : ouvre les paramètres")
+            return
+        }
+        smartThings.command(c.first, c.second, capability, command, args) { result ->
+            runOnUiThread {
+                if (result == "OK") {
+                    main.postDelayed({ refreshSoundbar() }, 700)
+                } else {
+                    Ui.toast(this, result)
+                    if (result.startsWith("Jeton")) markTokenError(result)
+                }
             }
-            toolbar.addView(
-                smallButton(if (editMode) "Terminer" else "Réorganiser", true) {
-                    editMode = !editMode
-                    renderToolbar()
-                    renderGroups()
-                },
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36))
-            )
         }
-        renderToolbar()
-        root.addView(toolbar)
-        root.addView(groupsBox)
-        renderGroups()
+    }
 
-        // Deux télécommandes indépendantes : TV et barre de son
-        val barPage = buildSoundbarPanel().apply {
-            setPadding(dp(16), dp(8), dp(16), dp(24))
-            visibility = View.GONE
-        }
+    fun stSetInput(name: String) = stCommand("mediaInputSource", "setInputSource", listOf(name))
 
-        val tabTv = Button(this)
-        val tabBar = Button(this)
-        fun select(tv: Boolean) {
-            root.visibility = if (tv) View.VISIBLE else View.GONE
-            barPage.visibility = if (tv) View.GONE else View.VISIBLE
-            tabTv.background = roundBg(if (tv) accent else keyColor, 12)
-            tabBar.background = roundBg(if (tv) keyColor else accent, 12)
-            prefs.edit().putBoolean("tab_tv", tv).apply()
-        }
-        tabTv.apply {
-            text = "TV Samsung"
-            setTextColor(Color.WHITE)
-            isAllCaps = false
-            setOnClickListener { select(true) }
-        }
-        tabBar.apply {
-            text = "Barre de son"
-            setTextColor(Color.WHITE)
-            isAllCaps = false
-            setOnClickListener { select(false) }
-        }
-        val tabs = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(16), dp(12), dp(16), 0)
-            addView(tabTv, LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginEnd = dp(4) })
-            addView(tabBar, LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginStart = dp(4) })
-        }
-        select(prefs.getBoolean("tab_tv", true))
+    fun stSetSoundMode(mode: String) = stCommand("custom.soundmode", "setSoundMode", listOf(mode))
 
-        val outer = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(bg)
-            addView(tabs)
-            addView(root)
-            addView(barPage)
+    /** Passe à la source suivante, parmi celles que la barre déclare elle-même. */
+    fun stNextSource() {
+        val c = creds()
+        if (c == null) {
+            Ui.toast(this, "Barre de son non configurée : ouvre les paramètres")
+            return
         }
+        smartThings.status(c.first, c.second) { json, err ->
+            runOnUiThread {
+                if (json == null) {
+                    Ui.toast(this, err ?: "Erreur")
+                    return@runOnUiThread
+                }
+                val info = SoundbarInfo.parse(json)
+                if (info.inputs.isEmpty()) {
+                    Ui.toast(this, "La barre n'expose pas la liste des sources (voir Diagnostic)")
+                    return@runOnUiThread
+                }
+                val next = info.inputs[(info.inputs.indexOf(info.input) + 1) % info.inputs.size]
+                Ui.toast(this, "Source : $next")
+                stSetInput(next)
+            }
+        }
+    }
 
-        return ScrollView(this).apply {
-            setBackgroundColor(bg)
-            isFillViewport = true
-            addView(outer)
+    fun stNextSoundMode() {
+        val info = sbInfo
+        if (info == null || info.soundModes.isEmpty()) {
+            Ui.toast(this, "Modes sonores non exposés par la HW-Q850D via SmartThings")
+            return
+        }
+        val next = info.soundModes[(info.soundModes.indexOf(info.soundMode) + 1) % info.soundModes.size]
+        stSetSoundMode(next)
+    }
+
+    /** Liste les fonctions réellement exposées par la barre. */
+    fun diagnostic(done: (String) -> Unit) {
+        val c = creds()
+        if (c == null) {
+            done("Renseigne d'abord le jeton et l'identifiant de la barre de son")
+            return
+        }
+        smartThings.status(c.first, c.second) { json, err ->
+            runOnUiThread {
+                if (json == null) {
+                    done(err ?: "Erreur")
+                    return@runOnUiThread
+                }
+                val info = SoundbarInfo.parse(json)
+                fun yn(b: Boolean) = if (b) "oui" else "non"
+                val sb = StringBuilder()
+                sb.append("Fonctions exposées : ").append(info.caps.sorted().joinToString(", ")).append("\n\n")
+                sb.append("Alimentation : ").append(yn(info.power != null)).append("\n")
+                sb.append("Volume : ").append(yn(info.volume != null)).append("\n")
+                sb.append("Muet : ").append(yn(info.muted != null)).append("\n")
+                sb.append("Lecture : ").append(yn(info.caps.contains("mediaPlayback"))).append("\n")
+                sb.append("Piste suivante/précédente : ").append(yn(info.caps.contains("mediaTrackControl"))).append("\n")
+                sb.append("Sources : ").append(if (info.inputs.isEmpty()) "non" else info.inputs.joinToString(", ")).append("\n")
+                sb.append("Modes sonores : ").append(if (info.soundModes.isEmpty()) "non" else info.soundModes.joinToString(", "))
+                done(sb.toString())
+            }
         }
     }
 }
