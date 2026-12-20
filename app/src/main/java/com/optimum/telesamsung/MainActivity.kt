@@ -319,6 +319,15 @@ class MainActivity : Activity() {
         return (saved + defaultOrder.filter { it !in saved }).toMutableList()
     }
 
+    fun hiddenTvSections(): Set<String> =
+        prefs.getString("hidden", "")!!.split(",").filter { it in defaultOrder }.toSet()
+
+    fun setTvSectionHidden(id: String, hidden: Boolean) {
+        val h = hiddenTvSections().toMutableSet()
+        if (hidden) h.add(id) else h.remove(id)
+        prefs.edit().putString("hidden", h.joinToString(",")).apply()
+    }
+
     fun moveTvSection(id: String, delta: Int) {
         val order = loadTvOrder()
         val i = order.indexOf(id)

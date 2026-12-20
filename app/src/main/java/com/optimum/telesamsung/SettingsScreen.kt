@@ -161,7 +161,7 @@ class SettingsScreen(private val a: MainActivity) : Screen {
         lay.addView(orderBox)
         lay.addView(
             kit.button("Rétablir l'ordre par défaut", textSp = 12f, fireOnUp = true) {
-                a.prefs.edit().remove("order").apply()
+                a.prefs.edit().remove("order").remove("hidden").apply()
                 renderOrder()
             }, kit.linearParams(h(42), 8)
         )
@@ -319,6 +319,7 @@ class SettingsScreen(private val a: MainActivity) : Screen {
     private fun renderOrder() {
         orderBox.removeAllViews()
         val order = a.loadTvOrder()
+        val hidden = a.hiddenTvSections()
         order.forEachIndexed { idx, id ->
             val title = TvScreen.SECTION_TITLES[id] ?: id
             val up = kit.button(icon = R.drawable.ic_arrow_up, shape = GlowButton.Shape.CIRCLE, fireOnUp = true, desc = "Monter")
@@ -327,15 +328,23 @@ class SettingsScreen(private val a: MainActivity) : Screen {
             val down = kit.button(icon = R.drawable.ic_arrow_down, shape = GlowButton.Shape.CIRCLE, fireOnUp = true, desc = "Descendre")
             down.reason = if (idx == order.size - 1) "Déjà en dernière position" else null
             down.onPress = { a.moveTvSection(id, 1); renderOrder() }
-            val label = kit.text("${idx + 1}. $title", 13f, Palette.text).apply { gravity = Gravity.CENTER_VERTICAL }
+            val isHidden = id in hidden
+            val eye = kit.button(if (isHidden) "Afficher" else "Masquer", textSp = 11f, fireOnUp = true)
+            eye.reason = if (!isHidden && order.count { it !in hidden } <= 1) "Garde au moins un groupe affiché" else null
+            eye.onPress = { a.setTvSectionHidden(id, !isHidden); renderOrder() }
+            val label = kit.text(
+                "${idx + 1}. $title" + if (isHidden) " (masqué)" else "", 12f,
+                if (isHidden) Palette.text2 else Palette.text
+            ).apply { gravity = Gravity.CENTER_VERTICAL }
             val line = LinearLayout(a).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+                addView(eye, LinearLayout.LayoutParams(h(70), h(38)).apply { rightMargin = h(6) })
                 addView(up, LinearLayout.LayoutParams(h(44), h(44)))
                 addView(down, LinearLayout.LayoutParams(h(44), h(44)))
             }
-            orderBox.addView(line, kit.linearParams(h(46)))
+            orderBox.addView(line, kit.linearParams(h(50)))
         }
     }
 

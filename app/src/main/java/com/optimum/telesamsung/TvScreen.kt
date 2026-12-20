@@ -72,7 +72,9 @@ class TvScreen(private val a: MainActivity) : Screen {
         val col = FitColumn(a).apply {
             setPadding(Ui.dp(a, 4), Ui.dp(a, 2), Ui.dp(a, 4), Ui.dp(a, 6))
         }
+        val hidden = a.hiddenTvSections()
         for (id in a.loadTvOrder()) {
+            if (id in hidden) continue
             when (id) {
                 "power" -> col.addRow(powerRow(), 52, 0.8f, 6)
                 "nav" -> col.addRow(navBlock(), 196, 3.6f, 6)
