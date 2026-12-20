@@ -22,31 +22,38 @@ class RemoteWidget : AppWidgetProvider() {
         const val ACTION = "com.optimum.telesamsung.WIDGET_KEY"
 
         private val BUTTONS = listOf(
-        Triple(R.id.w_power, "KEY_POWER", 0),
-        Triple(R.id.w_home, "KEY_HOME", 1),
-        Triple(R.id.w_back, "KEY_RETURN", 2),
-        Triple(R.id.w_mute, "KEY_MUTE", 3),
-        Triple(R.id.w_volup, "KEY_VOLUP", 4),
-        Triple(R.id.w_up, "KEY_UP", 5),
-        Triple(R.id.w_chup, "KEY_CHUP", 6),
-        Triple(R.id.w_source, "KEY_SOURCE", 7),
-        Triple(R.id.w_left, "KEY_LEFT", 8),
-        Triple(R.id.w_ok, "KEY_ENTER", 9),
-        Triple(R.id.w_right, "KEY_RIGHT", 10),
-        Triple(R.id.w_canal, "KEY_HDMI1", 11),
-        Triple(R.id.w_voldown, "KEY_VOLDOWN", 12),
-        Triple(R.id.w_down, "KEY_DOWN", 13),
-        Triple(R.id.w_chdown, "KEY_CHDOWN", 14),
-        Triple(R.id.w_menu, "KEY_MENU", 15)
+        Triple(R.id.w_power, "key", "KEY_POWER"),
+        Triple(R.id.w_home, "key", "KEY_HOME"),
+        Triple(R.id.w_back, "key", "KEY_RETURN"),
+        Triple(R.id.w_mute, "key", "KEY_MUTE"),
+        Triple(R.id.w_volup, "key", "KEY_VOLUP"),
+        Triple(R.id.w_up, "key", "KEY_UP"),
+        Triple(R.id.w_chup, "key", "KEY_CHUP"),
+        Triple(R.id.w_source, "key", "KEY_SOURCE"),
+        Triple(R.id.w_left, "key", "KEY_LEFT"),
+        Triple(R.id.w_ok, "key", "KEY_ENTER"),
+        Triple(R.id.w_right, "key", "KEY_RIGHT"),
+        Triple(R.id.w_voldown, "key", "KEY_VOLDOWN"),
+        Triple(R.id.w_down, "key", "KEY_DOWN"),
+        Triple(R.id.w_chdown, "key", "KEY_CHDOWN"),
+        Triple(R.id.w_menu, "key", "KEY_MENU"),
+        Triple(R.id.w_canal, "key", "KEY_HDMI1"),
+        Triple(R.id.w_youtube, "app", "111299001912"),
+        Triple(R.id.w_netflix, "app", "11101200001"),
+        Triple(R.id.w_rew, "key", "KEY_REWIND"),
+        Triple(R.id.w_play, "key", "KEY_PLAY"),
+        Triple(R.id.w_pause, "key", "KEY_PAUSE"),
+        Triple(R.id.w_stop, "key", "KEY_STOP"),
+        Triple(R.id.w_ff, "key", "KEY_FF")
         )
     }
 
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
         val views = RemoteViews(context.packageName, R.layout.widget_remote)
-        for ((viewId, key, index) in BUTTONS) {
+        BUTTONS.forEachIndexed { index, (viewId, type, value) ->
             val intent = Intent(context, RemoteWidget::class.java)
                 .setAction(ACTION)
-                .putExtra("key", key)
+                .putExtra(type, value)
             val pi = PendingIntent.getBroadcast(
                 context, index, intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
@@ -59,12 +66,14 @@ class RemoteWidget : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
         if (intent.action != ACTION) return
-        val key = intent.getStringExtra("key") ?: return
+        val key = intent.getStringExtra("key")
+        val appId = intent.getStringExtra("app")
+        if (key == null && appId == null) return
         val pending = goAsync()
         val app = context.applicationContext
         Thread {
             try {
-                send(app, key)
+                send(app, key, appId)
             } finally {
                 pending.finish()
             }
@@ -75,7 +84,7 @@ class RemoteWidget : AppWidgetProvider() {
         Handler(Looper.getMainLooper()).post { Toast.makeText(context, text, Toast.LENGTH_SHORT).show() }
     }
 
-    private fun send(context: Context, key: String) {
+    private fun send(context: Context, key: String?, appId: String?) {
         val prefs = context.getSharedPreferences("tv", Context.MODE_PRIVATE)
         val ip = prefs.getString("ip", null).orEmpty()
         if (ip.isEmpty()) {
@@ -96,7 +105,7 @@ class RemoteWidget : AppWidgetProvider() {
                 lastMessage = message
                 when (status) {
                     SamsungRemote.Status.CONNECTED -> {
-                        sent = remote.sendKey(key)
+                        sent = if (appId != null) remote.launchApp(appId) else remote.sendKey(key ?: "")
                         done.countDown()
                     }
                     SamsungRemote.Status.ERROR, SamsungRemote.Status.WAITING_APPROVAL -> done.countDown()
