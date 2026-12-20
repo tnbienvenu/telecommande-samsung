@@ -1,5 +1,9 @@
 package com.optimum.telesamsung
 
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -122,6 +126,13 @@ class SettingsScreen(private val a: MainActivity) : Screen {
         sb.addView(
             kit.row(
                 8,
+                kit.button("Ouvrir la page des jetons", fireOnUp = true, textSp = 12f) { openTokenPage() } to 1f,
+                kit.button("Coller et enregistrer", fill = Palette.accent, fireOnUp = true, textSp = 12f) { pasteToken() } to 1f
+            ), kit.linearParams(h(44), 8)
+        )
+        sb.addView(
+            kit.row(
+                8,
                 kit.button("Tester la connexion", fireOnUp = true, textSp = 12f) {
                     sbSay("Test en cours…")
                     a.refreshSoundbar { msg -> sbSay(msg) }
@@ -196,6 +207,37 @@ class SettingsScreen(private val a: MainActivity) : Screen {
     }
 
     private fun sbSay(t: String) = a.runOnUiThread { sbResult.text = t }
+
+    private fun openTokenPage() {
+        try {
+            a.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://account.smartthings.com/tokens")))
+            sbSay("Crée un jeton (case Appareils), touche « Copier le jeton », reviens ici et touche « Coller et enregistrer ».")
+        } catch (e: Exception) {
+            sbSay("Impossible d'ouvrir le navigateur : va sur account.smartthings.com/tokens")
+        }
+    }
+
+    /** Renouvellement en un geste : colle le jeton copié, l'enregistre et teste la barre. */
+    private fun pasteToken() {
+        val cm = a.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val text = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(a)?.toString()?.trim().orEmpty()
+        if (!Regex("^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$").matches(text)) {
+            sbSay("Le presse-papiers ne contient pas de jeton SmartThings. Copie-le d'abord depuis la page des jetons.")
+            return
+        }
+        if (!a.secrets.put("st_token", text)) {
+            sbSay("Impossible de chiffrer le jeton sur cet appareil : jeton non enregistré")
+            return
+        }
+        tokenField.setText("")
+        tokenInfo.text = tokenAgeText()
+        if (a.secrets.get("st_device") == null) {
+            findSb()
+            return
+        }
+        sbSay("Jeton collé et enregistré (chiffré). Test en cours…")
+        a.refreshSoundbar { msg -> sbSay(msg) }
+    }
 
     private fun saveSb() {
         val token = tokenField.text.toString().trim()
