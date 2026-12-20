@@ -58,6 +58,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         prefs = getSharedPreferences("tv", Context.MODE_PRIVATE)
         secrets = SecureStore(prefs)
+        installCrashReporter()
         Palette.dark = prefs.getBoolean("dark", true)
         tab = prefs.getInt("tab", 0).coerceIn(0, 3)
         tvIp = prefs.getString("ip", null).orEmpty()
@@ -78,6 +79,36 @@ class MainActivity : Activity() {
         setContentView(buildRoot())
         root.requestApplyInsets()
         setTab(tab)
+        showLastCrash()
+    }
+
+    /** Mémorise l'erreur d'un plantage pour l'afficher au lancement suivant (aucun jeton n'y figure). */
+    private fun installCrashReporter() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            try {
+                val trace = android.util.Log.getStackTraceString(e).take(3500)
+                prefs.edit().putString("last_crash", trace).commit()
+            } catch (_: Exception) {
+            }
+            previous?.uncaughtException(t, e)
+        }
+    }
+
+    private fun showLastCrash() {
+        val trace = prefs.getString("last_crash", null) ?: return
+        prefs.edit().remove("last_crash").apply()
+        val tv = TextView(this).apply {
+            text = trace
+            textSize = 10f
+            setTextIsSelectable(true)
+            setPadding(Ui.dp(this@MainActivity, 14), Ui.dp(this@MainActivity, 10), Ui.dp(this@MainActivity, 14), 0)
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Le dernier lancement a échoué")
+            .setView(android.widget.ScrollView(this).apply { addView(tv) })
+            .setPositiveButton("Fermer", null)
+            .show()
     }
 
     override fun onResume() {
@@ -99,6 +130,7 @@ class MainActivity : Activity() {
 
     @Suppress("DEPRECATION")
     private fun setupWindow() {
+        val decor = window.decorView // installe la fenêtre avant tout réglage
         window.statusBarColor = Color.TRANSPARENT
         window.navigationBarColor = Color.TRANSPARENT
         if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
@@ -110,16 +142,19 @@ class MainActivity : Activity() {
         val light = !Palette.dark
         if (Build.VERSION.SDK_INT >= 30) {
             window.setDecorFitsSystemWindows(false)
-            val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
-                WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-            window.insetsController?.setSystemBarsAppearance(if (light) mask else 0, mask)
+            try {
+                val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                    WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                decor.windowInsetsController?.setSystemBarsAppearance(if (light) mask else 0, mask)
+            } catch (_: Exception) {
+            }
         } else {
             var flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
                 View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
             if (light) flags = flags or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-            window.decorView.systemUiVisibility = flags
+            decor.systemUiVisibility = flags
         }
-        window.decorView.setBackgroundColor(Palette.bg)
+        decor.setBackgroundColor(Palette.bg)
     }
 
     // ---------------------------------------------------------------- interface
