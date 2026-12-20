@@ -424,7 +424,7 @@ class MainActivity : Activity() {
         }
     }
 
-    fun stSetInput(name: String) = stCommand("mediaInputSource", "setInputSource", listOf(name))
+    fun stSetInput(name: String) = stCommand(sbInfo?.inputCap ?: "samsungvd.audioInputSource", "setInputSource", listOf(name))
 
     fun stSetSoundMode(mode: String) = stCommand("custom.soundmode", "setSoundMode", listOf(mode))
 

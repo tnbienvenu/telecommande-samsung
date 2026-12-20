@@ -16,6 +16,10 @@ class SoundbarInfo(
     val playback: String?,
     val caps: Set<String>
 ) {
+    /** Capacité qui porte réellement le choix de source (standard ou Samsung). */
+    val inputCap: String get() =
+        if ("mediaInputSource" in caps) "mediaInputSource" else "samsungvd.audioInputSource"
+
     val isOn: Boolean? get() = power?.let { it == "on" }
 
     /** Cherche un mode sonore réellement exposé dont le nom contient l'un des mots donnés. */
@@ -44,8 +48,10 @@ class SoundbarInfo(
                 power = main.attr("switch", "switch") as? String,
                 volume = vol,
                 muted = mute,
-                input = main.attr("mediaInputSource", "inputSource") as? String,
-                inputs = main.list("mediaInputSource", "supportedInputSources"),
+                input = (main.attr("mediaInputSource", "inputSource")
+                    ?: main.attr("samsungvd.audioInputSource", "inputSource")) as? String,
+                inputs = main.list("mediaInputSource", "supportedInputSources")
+                    .ifEmpty { main.list("samsungvd.audioInputSource", "supportedInputSources") },
                 soundMode = mode?.optJSONObject("soundMode")?.optString("value")?.takeIf { it.isNotBlank() },
                 soundModes = main.list("custom.soundmode", "supportedSoundModes"),
                 playback = main.attr("mediaPlayback", "playbackStatus") as? String,
