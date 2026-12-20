@@ -387,7 +387,10 @@ class MainActivity : Activity() {
         }
         smartThings.status(c.first, c.second) { json, err ->
             runOnUiThread {
-                if (json == null) {
+                if (json == null && err != null && err.contains("Trop de requêtes") && sbInfo != null) {
+                    // limite de débit : on garde le dernier état connu, sans passer « hors ligne »
+                    done?.invoke(err)
+                } else if (json == null) {
                     sbInfo = null
                     sbMessage = err ?: "Erreur"
                     sbConn = if (sbMessage.startsWith("Jeton")) SbConn.TOKEN_ERROR else SbConn.ERROR
@@ -406,16 +409,29 @@ class MainActivity : Activity() {
         }
     }
 
+    private val sbRefreshTask = Runnable { refreshSoundbar() }
+
+    /** Une seule relecture d'état, 1,5 s après la dernière commande (évite l'erreur 429). */
+    private fun scheduleSbRefresh() {
+        main.removeCallbacks(sbRefreshTask)
+        main.postDelayed(sbRefreshTask, 1500)
+    }
+
+    private var lastSbCommand = 0L
+
     fun stCommand(capability: String, command: String, args: List<Any> = emptyList()) {
         val c = creds()
         if (c == null) {
             Ui.toast(this, "Barre de son non configurée : ouvre les paramètres")
             return
         }
+        val now = System.currentTimeMillis()
+        if (now - lastSbCommand < 300) return   // anti-rebond : pas plus de ~3 commandes/s
+        lastSbCommand = now
         smartThings.command(c.first, c.second, capability, command, args) { result ->
             runOnUiThread {
                 if (result == "OK") {
-                    main.postDelayed({ refreshSoundbar() }, 700)
+                    scheduleSbRefresh()
                 } else {
                     Ui.toast(this, result)
                     if (result.startsWith("Jeton")) markTokenError(result)

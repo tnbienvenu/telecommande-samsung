@@ -107,6 +107,7 @@ class SmartThingsClient {
     private fun errorText(code: Int) = when (code) {
         401, 403 -> "Jeton refusé ou expiré : génère-en un nouveau"
         404 -> "Appareil introuvable : vérifie l'identifiant"
+        429 -> "Trop de requêtes SmartThings : patiente quelques secondes"
         else -> "Erreur SmartThings ($code)"
     }
 }
