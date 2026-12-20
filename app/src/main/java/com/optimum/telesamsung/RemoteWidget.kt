@@ -89,9 +89,11 @@ class RemoteWidget : AppWidgetProvider() {
         }
         val done = CountDownLatch(1)
         var sent = false
+        var lastMessage = ""
         lateinit var remote: SamsungRemote
         remote = SamsungRemote(
-            onStatus = { status, _ ->
+            onStatus = { status, message ->
+                lastMessage = message
                 when (status) {
                     SamsungRemote.Status.CONNECTED -> {
                         sent = remote.sendKey(key)
@@ -107,6 +109,6 @@ class RemoteWidget : AppWidgetProvider() {
         done.await(8, TimeUnit.SECONDS)
         if (sent) Thread.sleep(300)
         remote.disconnect()
-        if (!sent) say(context, "TV injoignable : est-elle allumée ?")
+        if (!sent) say(context, "Widget : " + lastMessage.ifBlank { "pas de réponse de la TV (délai dépassé)" })
     }
 }
