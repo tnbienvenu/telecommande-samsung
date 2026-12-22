@@ -292,7 +292,7 @@
             android:layout_height="match_parent"
             android:layout_weight="1"
             android:layout_margin="3dp"
-            android:contentDescription="Canal+ : HDMI 1"
+            android:contentDescription="Canal+ (touche HDMI)"
             android:background="@drawable/widget_btn"
             android:gravity="center"
             android:text="Canal+"

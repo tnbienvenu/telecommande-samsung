@@ -36,7 +36,7 @@ class RemoteWidget : AppWidgetProvider() {
         Triple(R.id.w_voldown, "key", "KEY_VOLDOWN"),
         Triple(R.id.w_down, "key", "KEY_DOWN"),
         Triple(R.id.w_menu, "key", "KEY_MENU"),
-        Triple(R.id.w_canal, "key", "KEY_HDMI1"),
+        Triple(R.id.w_canal, "key", "KEY_HDMI"),
         Triple(R.id.w_youtube, "app", "111299001912"),
         Triple(R.id.w_netflix, "app", "11101200001"),
         Triple(R.id.w_rew, "key", "KEY_REWIND"),

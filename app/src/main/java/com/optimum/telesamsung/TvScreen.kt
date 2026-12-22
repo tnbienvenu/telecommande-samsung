@@ -205,7 +205,7 @@ class TvScreen(private val a: MainActivity) : Screen {
         val apps = AppsStore.load(a.prefs)
         val items = ArrayList<Pair<View, Float>>()
         items.add(
-            kit.button("Canal+", R.drawable.ic_hdmi, vertical = true, textSp = 12f, desc = "HDMI 1 : décodeur Canal+", action = key("KEY_HDMI1")) to 1f
+            kit.button("Canal+", R.drawable.ic_hdmi, vertical = true, textSp = 12f, desc = "Canal+ (touche HDMI)", action = key("KEY_HDMI")) to 1f
         )
         apps.take(3).forEach { app -> items.add(appTile(app) to 1f) }
         items.add(
